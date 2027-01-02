@@ -2,11 +2,16 @@ import random
 import sys
 import os
 
+
 # simple colour stuff - turn off if it looks weird in your terminal
 USE_COLOR = True
 
 def clear():
-    os.system("cls" if os.name == "nt" else "clear")
+    command = "cls" if os.name == "nt" else "clear"
+    if os.environ.get("TERM") or os.name == "nt":
+        os.system(command)
+    else:
+        print("\n" * 3)
 
 def pause():
     input("\n[Press Enter]")
@@ -36,7 +41,7 @@ def get_input(prompt, valid=None, lower=True):
         print(color("Invalid choice.", RED))
 
 
-# ITEMS
+# Items
 
 ITEMS = {
     "Knife": {
@@ -103,7 +108,7 @@ ITEMS = {
 }
 
 
-# ENEMIES
+# Enemies
 
 ENTITIES = {
     "Whispering Widow": {
@@ -164,7 +169,7 @@ AREA_FLAVOR = {
 }
 
 
-# PLAYER
+# Player
 
 class Player:
     def __init__(self, name):
@@ -179,6 +184,7 @@ class Player:
         self.kills = 0
         self.medkits_used = 0
         self.damage_taken = 0
+        self.curse_applied = set()
 
     def used_slots(self):
         total = 0
@@ -207,7 +213,7 @@ class Player:
         else:
             for i, item in enumerate(self.inventory, 1):
                 mark = " *" if item == self.weapon else ""
-                print(f"  {i}) {item}{mark}  [{ITEMS[item]['size']} slot]")
+                print(f"  {i}) {item}{mark}  [{ITEMS[item]['size']} slots]")
         print(f"\n Free slots: {self.free_slots()}")
         if self.weapon:
             print(f" Equipped: {self.weapon}")
@@ -232,13 +238,20 @@ class Player:
 
         if ITEMS[item_name]["type"] == "weapon":
             if get_input("Equip it now? (y/n): ", {"y", "n"}) == "y":
-                self.weapon = item_name
-                print(f"{self.name} equipped the {item_name}.")
-                if ITEMS[item_name].get("cursed"):
-                    self.max_health = max(60, self.max_health - 15)
-                    if self.health > self.max_health:
-                        self.health = self.max_health
-                    print(color("The doll tightens its grip. Max HP drops.", MAGENTA))
+                self.equip(item_name)
+        return True
+
+    def equip(self, item_name):
+        if item_name not in self.inventory or ITEMS[item_name]["type"] != "weapon":
+            print(color("That weapon is not in your inventory.", RED))
+            return False
+        self.weapon = item_name
+        print(f"{self.name} equipped the {item_name}.")
+        if ITEMS[item_name].get("cursed") and item_name not in self.curse_applied:
+            self.curse_applied.add(item_name)
+            self.max_health = max(60, self.max_health - 15)
+            self.health = min(self.health, self.max_health)
+            print(color("The doll tightens its grip. Max HP drops.", MAGENTA))
         return True
 
     def drop_item(self):
@@ -247,7 +260,10 @@ class Player:
             return
         try:
             choice = int(get_input("Drop which number? (0 to cancel): ")) - 1
-            if choice < 0:
+            if choice == -1:
+                return
+            if not 0 <= choice < len(self.inventory):
+                print(color("Invalid choice.", RED))
                 return
             removed = self.inventory.pop(choice)
             print(f"{self.name} dropped the {removed}.")
@@ -269,13 +285,10 @@ class Player:
             choice = int(get_input("Equip which? (0 to cancel): ")) - 1
             if choice < 0:
                 return
-            self.weapon = weapons[choice]
-            print(f"{self.name} equipped the {self.weapon}.")
-            if ITEMS[self.weapon].get("cursed"):
-                self.max_health = max(60, self.max_health - 15)
-                if self.health > self.max_health:
-                    self.health = self.max_health
-                print(color("The curse settles deeper.", MAGENTA))
+            if not 0 <= choice < len(weapons):
+                print(color("Invalid choice.", RED))
+                return
+            self.equip(weapons[choice])
         except (ValueError, IndexError):
             print("Invalid choice.")
 
@@ -292,16 +305,23 @@ class Player:
             if choice < 0:
                 return
             item = heals[choice]
+            if not 0 <= choice < len(heals):
+                print(color("Invalid choice.", RED))
+                return
+            if self.health >= self.max_health:
+                print(color("Your health is already full. Save that item.", YELLOW))
+                return
             amount = ITEMS[item]["heal"]
-            self.health = min(self.max_health, self.health + amount)
+            healed = min(amount, self.max_health - self.health)
+            self.health += healed
             self.inventory.remove(item)
             self.medkits_used += 1
-            print(color(f"{self.name} used the {item}. HP now {self.health}.", GREEN))
+            print(color(f"{self.name} used the {item}, restoring {healed} HP. HP: {self.health}/{self.max_health}.", GREEN))
         except (ValueError, IndexError):
             print("Invalid choice.")
 
 
-# NORMAL COMBAT
+# Normal Combat
 
 def player_attack(player, enemy_name, enemy_hp):
     if player.weapon is None:
@@ -323,6 +343,7 @@ def player_attack(player, enemy_name, enemy_hp):
 def enemy_attack(player, enemy_name):
     data = ENTITIES[enemy_name]
     dmg = random.randint(data["damage"][0], data["damage"][1])
+    dmg = min(dmg, player.health)
     player.health -= dmg
     player.damage_taken += dmg
     print(f"\n{enemy_name} attacks {player.name}.")
@@ -394,7 +415,7 @@ def fight(player, enemy_name):
     return True
 
 
-# BOSS FIGHT - The Smiling Man
+# Boss Fight - The Smiling Man
 
 def boss_fight(player):
     boss_name = "The Smiling Man"
@@ -539,7 +560,7 @@ def boss_fight(player):
     return True
 
 
-# AREAS
+# Areas
 
 def explore_area(player, area_name, enemy_name, steps=5):
     path = []
@@ -633,7 +654,7 @@ def return_path(player, original_path, area_name):
         print(color("Correct.", GREEN))
 
 
-# HUB + ENDING
+# Hub + Ending
 
 def show_score(player, survived=True):
     sep()
@@ -715,7 +736,7 @@ def hub(player):
     show_score(player, survived=True)
 
 
-# START
+# Start
 
 def main():
     clear()
@@ -735,6 +756,7 @@ def main():
             return
 
     name = input("\nYour name: ").strip() or "Stranger"
+    name = name[:24]
     player = Player(name)
 
     print(color(f"\nWelcome, {player.name}.", CYAN))
